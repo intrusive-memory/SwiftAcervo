@@ -1,6 +1,6 @@
 ---
 type: reference
-updated: 2026-06-29
+updated: 2026-11-29
 ---
 
 # Changelog
@@ -11,6 +11,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+
+## [Unreleased]
+
+### Added
+
+- **`Acervo.withOfflineMode { … }` — task-scoped offline mode.** Runs a closure with SwiftAcervo's network access forbidden for the current task and every task it starts (except `Task.detached`), exactly as if `ACERVO_OFFLINE=1` were set, without touching process state. Backed by a `@TaskLocal`, so it reaches SwiftAcervo calls made inside other packages — for example mlx-audio-swift's internal `Acervo.ensureComponentReady` — without those packages changing. It only adds restrictions: inside a process started with `ACERVO_OFFLINE=1` it cannot turn network back on. `Acervo.isOfflineModeActive` is now public and reads both sources.
+
+- **`Acervo.isComponentReady(_:in:)` and `Acervo.isModelAvailable(_:in:)` are public.** Non-trapping, no-network "is this fully on disk in this models directory?" checks that take the models root as a `URL` and never read `sharedModelsDirectory` (which calls `fatalError` when no App Group is configured). Pair them with `resolvedSharedModelsDirectory`.
+
+### Fixed
+
+- **Offline hydration reads the local manifest instead of failing.** Under offline mode, hydrating an un-hydrated descriptor (one registered without `files:`) used to call the CDN manifest fetch, which threw `offlineModeActive` even when every file was on disk — contradicting the `offlineModeEnvironmentVariable` doc. It now rebuilds the descriptor from the manifest stored in the model's directory (`manifest.json`, or the legacy `.acervo-manifest.json`), checked like a fetched one (version, model id, checksum). So `ensureComponentReady` succeeds offline, with no request, when the model is on disk. With no valid local manifest, or a file missing or the wrong size, it throws `offlineModeActive` before any request; offline `ensureComponentReady` no longer enters the download machinery at all. Offline and online hydrations of the same component no longer share one in-flight fetch.
+
+- **`isComponentReady` answers for un-hydrated descriptors.** It returned `false` for any descriptor registered without `files:`, even with the model fully on disk. It now checks the files listed in the local manifest (no registry change); with no valid local manifest it still returns `false`.
 
 ## [0.25.0]
 

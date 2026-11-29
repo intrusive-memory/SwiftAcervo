@@ -310,7 +310,24 @@ case .notAvailable:
 public static func isModelAvailable(_ modelId: String) -> Bool
 ```
 
-Strict, offline, synchronous availability check. Loads the cached manifest, verifies every declared file is on disk at the recorded byte size. Returns `false` for partial downloads or missing manifests. Does not distinguish `.downloading` or `.partial` from `.notAvailable`. Prefer `availability(_:)` for UI; use this in fast-path guards inside `ensureAvailable` flows.
+Strict, offline, synchronous availability check. Loads the cached manifest, verifies every declared file is on disk at the recorded byte size. Returns `false` for partial downloads or missing manifests. Does not distinguish `.downloading` or `.partial` from `.notAvailable`. Prefer `availability(_:)` for UI; use this in fast-path guards inside `ensureAvailable` flows. Reads `sharedModelsDirectory`, which traps when nothing is configured; see `isModelAvailable(_:in:)`.
+
+---
+
+#### `Acervo.isModelAvailable(_:in:)`
+
+```swift
+public static func isModelAvailable(_ modelId: String, in baseDirectory: URL) -> Bool
+```
+
+The same strict check against a models root you pass in (the directory holding one `{org}_{repo}` folder per model). Never reads `sharedModelsDirectory`, never traps, never touches the network. Pass `resolvedSharedModelsDirectory` to check the shared directory safely.
+
+```swift
+if let root = Acervo.resolvedSharedModelsDirectory,
+   Acervo.isModelAvailable("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16", in: root) {
+    // every file the local manifest lists is on disk
+}
+```
 
 ---
 
@@ -736,7 +753,24 @@ Looks up a specific component by its ID. Returns `nil` if not registered.
 public static func isComponentReady(_ id: String) -> Bool
 ```
 
-Synchronous check: returns `true` when the component is registered, hydrated, and all declared files are on disk at the expected sizes. Returns `false` for un-hydrated descriptors (call `hydrateComponent` first, or use the async `isComponentReadyAsync`).
+Synchronous check: returns `true` when the component is registered and all its files are on disk at the expected sizes. For a hydrated descriptor the files are the declared ones; for an un-hydrated descriptor they are the ones listed in the manifest stored in the model's directory (`manifest.json`, or the legacy `.acervo-manifest.json`), and with no valid local manifest it returns `false`. The registry is not changed. Reads `sharedModelsDirectory`, which traps when nothing is configured; see `isComponentReady(_:in:)`.
+
+---
+
+#### `Acervo.isComponentReady(_:in:)`
+
+```swift
+public static func isComponentReady(_ id: String, in modelsDirectory: URL) -> Bool
+```
+
+The same check against a models root you pass in. Never reads `sharedModelsDirectory`, never traps, never touches the network. This is the "will loading this component need the network?" check.
+
+```swift
+if let root = Acervo.resolvedSharedModelsDirectory,
+   Acervo.isComponentReady("qwen3-tts-1.7b", in: root) {
+    // loading will not need the network
+}
+```
 
 ---
 
@@ -817,6 +851,8 @@ public static func ensureComponentReady(
 ```
 
 Idempotent: returns immediately if the component is already on disk and passes `isComponentReady`. Otherwise auto-hydrates the descriptor (if needed) and downloads missing files.
+
+Under offline mode (`ACERVO_OFFLINE=1` or inside `Acervo.withOfflineMode`) it hydrates from the local manifest, returns when every file is on disk, and otherwise throws `AcervoError.offlineModeActive` without a request.
 
 ---
 
@@ -902,6 +938,8 @@ try await Acervo.hydrateComponent("t5-xxl-encoder-int4")
 ```
 
 Throws `AcervoError.componentNotRegistered` if the ID is unknown.
+
+**Offline.** Under offline mode (`ACERVO_OFFLINE=1` or inside `Acervo.withOfflineMode`) no fetch is made: the descriptor is rebuilt from the manifest stored in the model's directory under `resolvedSharedModelsDirectory` (`manifest.json`, or the legacy `.acervo-manifest.json`), checked like a CDN manifest (version, model id, checksum). With no valid local manifest, or no resolvable models directory, it throws `AcervoError.offlineModeActive`. Offline and online hydrations of the same component never share one in-flight fetch.
 
 ---
 
@@ -1768,7 +1806,7 @@ All errors from SwiftAcervo conform to `LocalizedError` and `Sendable`. `errorDe
 | `componentNotDownloaded(String)` | `withComponentAccess`, `verifyComponent` |
 | `componentFileNotFound(component:file:)` | `ComponentHandle.url(for:)`, `ComponentHandle.url(matching:)` |
 | `componentNotHydrated(id:)` | Operations requiring a populated file list |
-| `offlineModeActive` | Any CDN fetch when `ACERVO_OFFLINE=1` |
+| `offlineModeActive` | Any CDN fetch when `ACERVO_OFFLINE=1` or inside `withOfflineMode`; offline hydration with no valid local manifest; offline `ensureComponentReady` when a file is missing |
 | `cdnAuthorizationFailed(operation:)` | HTTP 401/403 from the CDN (operator-side) |
 | `cdnOperationFailed(operation:statusCode:body:)` | Other non-2xx CDN responses (operator-side) |
 | `publishVerificationFailed(stage:)` | CHECK 4/5/6 during `publishModel` |
@@ -1903,7 +1941,29 @@ func cleanupStubs() throws {
 | App Group entitlement | `com.apple.security.application-groups` (UI apps) |
 | Env var | `ACERVO_APP_GROUP_ID` (CLI tools, test runners, iOS) |
 
-**Offline mode.** Set `ACERVO_OFFLINE=1` in the process environment to block all outbound CDN fetches. Only the literal string `"1"` activates offline mode. Read-only filesystem operations (e.g., `modelDirectory`, `isModelAvailable`, `listModels`) are unaffected. Any code path that would contact the CDN throws `AcervoError.offlineModeActive`.
+**Offline mode.** Set `ACERVO_OFFLINE=1` in the process environment to block all outbound CDN fetches. Only the literal string `"1"` activates offline mode. Read-only filesystem operations (e.g., `modelDirectory`, `isModelAvailable`, `listModels`) are unaffected. Any code path that would contact the CDN throws `AcervoError.offlineModeActive`. Hydrating an un-hydrated component reads the manifest stored with its files instead of fetching one, so `ensureComponentReady` succeeds offline when the model is on disk.
+
+To forbid network for one call (and every task it starts, except detached ones) rather than the whole process, wrap it in `Acervo.withOfflineMode`:
+
+```swift
+public static func withOfflineMode<T>(
+    isolation: isolated (any Actor)? = #isolation,
+    _ operation: () async throws -> T
+) async rethrows -> T
+
+public static var isOfflineModeActive: Bool { get }  // env var OR the task-scoped flag
+```
+
+It is a `@TaskLocal`, so it reaches SwiftAcervo calls made inside other packages:
+
+```swift
+// A loader that calls Acervo.ensureComponentReady internally inherits the scope.
+let model = try await Acervo.withOfflineMode {
+    try await SomeLoader.load(componentId: "qwen3-tts-1.7b")
+}
+```
+
+The two sources only add restrictions: a task scope cannot turn network back on in a process started with `ACERVO_OFFLINE=1`.
 
 ---
 
