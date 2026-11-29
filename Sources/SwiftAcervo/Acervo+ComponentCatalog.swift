@@ -42,7 +42,14 @@ extension Acervo {
   /// - Verifies the file exists at the expected path
   /// - If `expectedSizeBytes` is declared, verifies the actual file size matches
   ///
+  /// An un-hydrated descriptor (registered without `files:`) is checked
+  /// against the manifest stored in the model's directory instead; see
+  /// ``isComponentReady(_:in:)``.
+  ///
   /// Returns `false` if the component is not registered or any file is missing/wrong size.
+  ///
+  /// Reads ``sharedModelsDirectory``, which traps when no models directory
+  /// is configured. Use ``isComponentReady(_:in:)`` when that can happen.
   ///
   /// - Parameter id: The component ID to check.
   /// - Returns: `true` if all declared files are present with correct sizes.
@@ -50,27 +57,54 @@ extension Acervo {
     isComponentReady(id, in: sharedModelsDirectory)
   }
 
-  /// Checks if a registered component is fully downloaded, using a custom base directory.
+  /// Checks whether a registered component is fully on disk in
+  /// `modelsDirectory`. Never traps and never touches the network.
   ///
-  /// This internal overload enables testing with temporary directories
-  /// without touching the real `sharedModelsDirectory`.
+  /// `modelsDirectory` is the models root (the directory that holds one
+  /// `{org}_{repo}` folder per model), for example
+  /// ``resolvedSharedModelsDirectory`` or a temporary directory in tests.
+  /// This method never reads ``sharedModelsDirectory``.
+  ///
+  /// - A hydrated descriptor: every declared file must exist, at its
+  ///   declared size when one is declared.
+  /// - An un-hydrated descriptor: the model's directory must hold a valid
+  ///   local manifest (`manifest.json`, or the legacy
+  ///   `.acervo-manifest.json`; version, model id and checksum checked) and
+  ///   every file it lists must exist at its recorded size. The registry is
+  ///   not changed.
+  ///
+  /// ```swift
+  /// if let root = Acervo.resolvedSharedModelsDirectory,
+  ///    Acervo.isComponentReady("qwen3-tts-1.7b", in: root) {
+  ///     // Loading will not need the network.
+  /// }
+  /// ```
   ///
   /// - Parameters:
   ///   - id: The component ID to check.
-  ///   - baseDirectory: The base directory to resolve component paths against.
-  /// - Returns: `true` if all declared files are present with correct sizes.
-  static func isComponentReady(_ id: String, in baseDirectory: URL) -> Bool {
+  ///   - modelsDirectory: The models root to resolve component paths against.
+  /// - Returns: `false` when the component is not registered, or any file
+  ///   is missing or the wrong size.
+  public static func isComponentReady(_ id: String, in modelsDirectory: URL) -> Bool {
     guard let descriptor = ComponentRegistry.shared.component(id) else {
       return false
     }
 
-    // Un-hydrated descriptors have no file list; return false (safe default — not ready, ask for it).
-    guard descriptor.isHydrated else {
-      return false
-    }
-
     let fm = FileManager.default
-    let componentDir = baseDirectory.appendingPathComponent(slugify(descriptor.repoId))
+    let componentDir = modelsDirectory.appendingPathComponent(slugify(descriptor.repoId))
+
+    // Un-hydrated descriptors have no file list; use the manifest stored
+    // with the files. No manifest → not ready (safe default — ask for it).
+    guard descriptor.isHydrated else {
+      guard let manifest = validatedLocalManifest(for: descriptor.repoId, in: modelsDirectory)
+      else {
+        return false
+      }
+      return IntegrityVerification.allManifestFilesPresentBySize(
+        manifest: manifest,
+        in: componentDir
+      )
+    }
 
     for file in descriptor.files {
       let filePath = componentDir.appendingPathComponent(file.relativePath).path
@@ -105,7 +139,7 @@ extension Acervo {
       throw AcervoError.componentNotRegistered(id)
     }
     if descriptor.needsHydration {
-      try await hydrateComponent(id)
+      try await hydrateComponent(id, session: SecureDownloadSession.shared, in: baseDirectory)
     }
     return isComponentReady(id, in: baseDirectory)
   }

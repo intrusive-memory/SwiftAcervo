@@ -71,11 +71,12 @@ extension Acervo {
     }
 
     if initialDescriptor.needsHydration {
-      if let session {
-        try await hydrateComponent(componentId, session: session, telemetry: telemetry)
-      } else {
-        try await hydrateComponent(componentId, telemetry: telemetry)
-      }
+      try await hydrateComponent(
+        componentId,
+        session: session ?? SecureDownloadSession.shared,
+        in: baseDirectory,
+        telemetry: telemetry
+      )
     }
 
     guard let descriptor = ComponentRegistry.shared.component(componentId),
@@ -201,11 +202,12 @@ extension Acervo {
     }
 
     if initialDescriptor.needsHydration {
-      if let session {
-        try await hydrateComponent(componentId, session: session, telemetry: telemetry)
-      } else {
-        try await hydrateComponent(componentId, telemetry: telemetry)
-      }
+      try await hydrateComponent(
+        componentId,
+        session: session ?? SecureDownloadSession.shared,
+        in: baseDirectory,
+        telemetry: telemetry
+      )
     }
 
     // If already ready, emit cacheHit-style completion and no-op
@@ -225,6 +227,23 @@ extension Acervo {
         )
       }
       return
+    }
+
+    // Offline mode: the files on disk are all there is. Refuse here rather
+    // than entering the download machinery (in-flight registration, a
+    // manifest fetch that the downloader would refuse anyway).
+    if isOfflineModeActive {
+      if let telemetry {
+        await telemetry.capture(
+          .errorThrown(
+            phase: .offlineMode,
+            errorDescription:
+              "Component \(componentId) is not fully on disk and offline mode is active",
+            modelID: initialDescriptor.repoId,
+            fileName: nil
+          ))
+      }
+      throw AcervoError.offlineModeActive
     }
 
     // Resolve the hydrated descriptor — repoId is the dedup/in-flight key.

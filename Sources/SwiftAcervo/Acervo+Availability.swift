@@ -10,8 +10,9 @@
 //
 //   §3 — Legacy / cached availability (synchronous, offline)
 //        isModelAvailable(_:)           public  — strict, manifest-driven
-//        isModelAvailable(_:in:)        internal — strict, test seam (also
-//                                                  called by ensureAvailable)
+//        isModelAvailable(_:in:)        public  — strict, caller-supplied
+//                                                  models dir (also called
+//                                                  by ensureAvailable)
 //        isModelConfigPresent(_:)       public  — loose, config.json probe only
 //        isModelConfigPresent(_:in:)    internal — loose, test seam
 //        modelFileExists(_:fileName:)   public  — single-file existence probe
@@ -62,11 +63,16 @@ extension Acervo {
     isModelAvailable(modelId, in: sharedModelsDirectory)
   }
 
-  /// Strict, manifest-driven availability check against a custom base
-  /// directory.
+  /// Returns `true` when the model is fully on disk in `modelsDirectory`.
+  /// Never traps and never touches the network.
   ///
-  /// Internal overload used by tests and by `ensureAvailable(_:in:)`. As
-  /// of EM-2 this is intentionally kept STRICTER than the
+  /// The same strict check as ``isModelAvailable(_:)``, against a models
+  /// root you pass in (the directory that holds one `{org}_{repo}` folder
+  /// per model) instead of ``sharedModelsDirectory``, which this method
+  /// never reads. Pass ``resolvedSharedModelsDirectory`` to check the shared
+  /// directory without trapping when no App Group is configured.
+  ///
+  /// As of EM-2 this is intentionally kept STRICTER than the
   /// consumer-facing `availability(_:)` oracle: only Tier A (the EM-1
   /// byte-equal `<modelDir>/manifest.json`, with the legacy
   /// `.acervo-manifest.json` self-validating cache as a transitional
@@ -84,12 +90,19 @@ extension Acervo {
   /// the strict cached-manifest verdict here and re-attempt the
   /// download.
   ///
+  /// ```swift
+  /// if let root = Acervo.resolvedSharedModelsDirectory,
+  ///    Acervo.isModelAvailable("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16", in: root) {
+  ///     // Every file the local manifest lists is on disk.
+  /// }
+  /// ```
+  ///
   /// - Parameters:
   ///   - modelId: A model identifier in "org/repo" format.
-  ///   - baseDirectory: The base directory to check for the model.
+  ///   - baseDirectory: The models root to check for the model.
   /// - Returns: `true` only when an authoritative local manifest is
   ///   present and every declared file is on disk at the recorded size.
-  static func isModelAvailable(_ modelId: String, in baseDirectory: URL) -> Bool {
+  public static func isModelAvailable(_ modelId: String, in baseDirectory: URL) -> Bool {
     let slug = slugify(modelId)
     let modelDir = baseDirectory.appendingPathComponent(slug)
     // Verified-marker fast-path (A2 / R3): when a marker exists and its
