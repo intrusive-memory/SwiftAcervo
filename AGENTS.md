@@ -44,7 +44,7 @@ Consuming binaries must not restate this table by hand: interpolate `Acervo.envi
 ## Queryable Codemap
 
 A prebuilt [graphify](https://pypi.org/project/graphifyy/) knowledge graph of this
-codebase lives in [`graphify-out/`](graphify-out/) (2958 nodes · 5961 edges). **Prefer
+codebase lives in [`graphify-out/`](graphify-out/) (3628 nodes · 7484 edges). **Prefer
 querying it before grepping** for architecture or "what connects to what" questions:
 
 ```bash

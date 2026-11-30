@@ -1,6 +1,6 @@
 ---
 type: project
-updated: 2026-06-29
+updated: 2026-11-29
 ---
 
 # GEMINI.md
@@ -9,7 +9,7 @@ updated: 2026-06-29
 
 **SwiftAcervo** -- Shared AI model discovery and management.
 
-**Version**: 0.23.0-dev
+**Version**: 0.26.0
 
 Canonical model path: App Group container (`group.intrusive-memory.models`) + `SharedModels/{org}_{repo}/`
 

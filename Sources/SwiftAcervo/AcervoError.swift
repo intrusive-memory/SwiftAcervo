@@ -78,8 +78,9 @@ public enum AcervoError: LocalizedError, Sendable {
   /// called (or use an auto-hydrating entry point) before this operation.
   case componentNotHydrated(id: String)
 
-  /// Offline mode is active (`ACERVO_OFFLINE=1` environment variable is set);
-  /// every outbound HTTP fetch is refused. The library continues to serve
+  /// Offline mode is active (`ACERVO_OFFLINE=1` environment variable is set,
+  /// or the call runs inside `Acervo.withOfflineMode`); every outbound HTTP
+  /// fetch is refused. The library continues to serve
   /// resources that are already present in the local SharedModels directory,
   /// but any code path that would otherwise hit the CDN throws this error
   /// instead.
@@ -269,7 +270,7 @@ public enum AcervoError: LocalizedError, Sendable {
 
     case .offlineModeActive:
       return
-        "Offline mode is active (ACERVO_OFFLINE=1); the requested resource was not found in the local SharedModels directory."
+        "Offline mode is active (ACERVO_OFFLINE=1 or Acervo.withOfflineMode); the requested resource was not found in the local models directory."
 
     case .cdnAuthorizationFailed(let operation):
       return
