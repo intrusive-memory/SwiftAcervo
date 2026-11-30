@@ -1,6 +1,6 @@
 ---
 type: project
-updated: 2026-06-29
+updated: 2026-11-29
 ---
 
 # CLAUDE.md
@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with Sw
 
 **Project**: SwiftAcervo - Shared AI model discovery and management
 
-**Version**: 0.25.0-dev
+**Version**: 0.26.0
 
 **Platforms**: iOS 26.0+, macOS 26.0+
 
